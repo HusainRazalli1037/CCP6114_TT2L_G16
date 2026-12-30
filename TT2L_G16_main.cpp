@@ -488,6 +488,95 @@ bool handleInsert(const string& stmt) {
 // ==================== END PERSON 3 ====================
 //Function: Run kesuluruhan program. Baca input file, bahaginya kepada statement, memastikan identiti setiap satu dan pilih command yang tepat, seterusnya menutup file
 //Result: input file dibaca dan proses seterusnya dapat dibuat
+
+// ==================== PERSON 4: PRINT ====================
+
+// Sends screen output to the terminal and file output to outFile
+void output(const string& screenText, const string& fileText) {
+    cout << screenText;
+
+    if (outFile.is_open()) {
+        outFile << fileText;
+    }
+}
+
+// Finds a marksheet by name and prints it in CSV format
+void printMarksheet(const string& statement) {
+    // Extract the marksheet name from the command (e.g., "PRINT Math101")
+    string command, marksheetName;
+    stringstream ss(statement);
+    ss >> command >> marksheetName;
+
+    // Remove trailing semicolon if still attached
+    if (!marksheetName.empty() && marksheetName.back() == ';') {
+        marksheetName.pop_back();
+    }
+
+    // Search for the marksheet in the shared vector
+    Marksheet* found = nullptr;
+    for (auto& sheet : marksheets) {
+        if (sheet.name == marksheetName) {
+            found = &sheet;
+            break;
+        }
+    }
+
+    // Stop if the marksheet was not found
+    if (found == nullptr) {
+        printLine("Error: Marksheet '" + marksheetName + "' does not exist.");
+        return;
+    }
+
+    Marksheet& ms = *found;
+    string screenText = "";
+    string fileText = "";
+
+    // 1. Build the top column letter row (-,A,B,C...) for the screen only
+    screenText += "-";
+    for (size_t i = 0; i < ms.columns.size(); i++) {
+        char letter = static_cast<char>('A' + i);
+        screenText += ",";
+        screenText += letter;
+    }
+    screenText += "\n";
+
+    // 2. Build the column headers row (screen gets row number "0,", file does not)
+    screenText += "0,";
+    for (size_t i = 0; i < ms.columns.size(); i++) {
+        screenText += ms.columns[i].name;
+        fileText += ms.columns[i].name;
+
+        if (i + 1 < ms.columns.size()) {
+            screenText += ",";
+            fileText += ",";
+        }
+    }
+    screenText += "\n";
+    fileText += "\n";
+
+    // 3. Build each student record row (screen gets row numbers 1, 2, 3...)
+    for (size_t i = 0; i < ms.rows.size(); i++) {
+        screenText += to_string(i + 1) + ",";
+
+        for (size_t j = 0; j < ms.rows[i].size(); j++) {
+            screenText += ms.rows[i][j];
+            fileText += ms.rows[i][j];
+
+            if (j + 1 < ms.rows[i].size()) {
+                screenText += ",";
+                fileText += ",";
+            }
+        }
+        screenText += "\n";
+        fileText += "\n";
+    }
+
+    // Print to terminal and write to file
+    output(screenText, fileText);
+}
+
+// ==================== END PERSON 4 ====================
+
 int main() {
     ifstream inFile("fileInput.ms");
     if (!inFile) {
@@ -516,8 +605,8 @@ int main() {
        else if (stmt.rfind("INSERT", 0) == 0) {
             handleInsert(stmt);
         }
-        else if (stmt.rfind("PRINT", 0) == 0) {
-            cout << "(PRINT)" << endl;
+       else if (stmt.rfind("PRINT", 0) == 0) {
+            printMarksheet(stmt);
         }
         else {
             cout << "Error: unknown command" << endl;
