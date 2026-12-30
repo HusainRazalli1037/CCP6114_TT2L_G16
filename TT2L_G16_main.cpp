@@ -3,12 +3,14 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <cctype>
 using namespace std;
 
 //Function: file output
 //Result: bila dibuka apa-apa function boleh tulis dalamnya
 ofstream outFile;
 string inputFileName = "fileInput.ms";
+
 
 //Function: print satu line dekat screen dan dekat output file
 //Result: text diprint dekat screen dan output file
@@ -84,6 +86,14 @@ void handleCreateFile(const string& stmt) {
 void handleMarkbooks() {
     printLine("C:\\\\markbooks\\\\" + inputFileName);
 }
+
+
+        } else {
+            current += ch;
+        }
+    }
+
+// ==================== PERSON 2: MARKSHEET ====================
 
 // Struktur satu lajur dalam marksheet
 struct Column {
@@ -244,6 +254,244 @@ void handleMarksheets() {
     }
 }
 
+// ==================== PERSON 3: INSERT ====================
+
+// Function: toLowerStr
+// Purpose : Converts all letters in a string to lowercase for consistent type comparison.
+// Needs   : text - the input string to convert.
+// Returns : A lowercase copy of text.
+string toLowerStr(string text) {
+    for (char& ch : text) {
+        ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    }
+    return text;
+}
+
+// Function: isValidInt
+// Purpose : Checks whether a token is a valid plain integer (no quotes or decimals).
+// Needs   : token - trimmed string token to check.
+// Returns : true if token is a valid integer within int range, false otherwise.
+bool isValidInt(const string& token) {
+    if (token.empty()) {
+        return false;
+    }
+
+    size_t start = 0;
+    if (token[0] == '-' || token[0] == '+') {
+        if (token.size() == 1) {
+            return false;
+        }
+        start = 1;
+    }
+
+    for (size_t i = start; i < token.size(); i++) {
+        if (!isdigit(static_cast<unsigned char>(token[i]))) {
+            return false;
+        }
+    }
+
+    try {
+        int parsed = stoi(token);
+        (void)parsed;
+    } catch (...) {
+        return false;
+    }
+
+    return true;
+}
+
+// Function: isValidQuotedString
+// Purpose : Checks whether a token is enclosed in double quotes with no stray inner quotes.
+// Needs   : token - trimmed string token to check.
+// Returns : true if token starts and ends with '"', false otherwise.
+bool isValidQuotedString(const string& token) {
+    if (token.size() < 2 || token.front() != '"' || token.back() != '"') {
+        return false;
+    }
+
+    for (size_t i = 1; i + 1 < token.size(); i++) {
+        if (token[i] == '"') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Function: splitRowValues
+// Purpose : Splits values inside [...] at commas while ignoring commas inside quotes.
+// Needs   : listContent - raw text inside the square brackets.
+//           tokens      - output vector that stores each trimmed value token.
+//           errorMsg    - output string that receives the error reason if splitting fails.
+// Returns : true if all values were split cleanly, false on syntax errors.
+bool splitRowValues(const string& listContent, vector<string>& tokens, string& errorMsg) {
+    tokens.clear();
+    if (trim(listContent).empty()) {
+        errorMsg = "Error: INSERT value list inside [] cannot be empty.";
+        return false;
+    }
+
+    string current = "";
+    bool inQuotes = false;
+
+    for (size_t i = 0; i < listContent.size(); i++) {
+        char ch = listContent[i];
+        if (ch == '"') {
+            inQuotes = !inQuotes;
+            current += ch;
+        } else if (ch == ',' && !inQuotes) {
+            string cleaned = trim(current);
+            if (cleaned.empty()) {
+                errorMsg = "Error: Empty value detected between commas in INSERT.";
+                return false;
+            }
+            tokens.push_back(cleaned);
+            current = "";
+        } else {
+            current += ch;
+        }
+    }
+
+    if (inQuotes) {
+        errorMsg = "Error: Unclosed quotation mark in INSERT value list.";
+        return false;
+    }
+
+    string lastToken = trim(current);
+    if (lastToken.empty()) {
+        errorMsg = "Error: Trailing comma with missing value in INSERT.";
+        return false;
+    }
+    tokens.push_back(lastToken);
+
+    return true;
+}
+
+// Function: handleInsert
+// Purpose : Parses an INSERT statement, finds the marksheet by name, validates the LOC
+//           position, column count and data types (str/int), removes quotes from strings,
+//           and adds the validated row into the marksheet.
+// Needs   : stmt - the full INSERT statement (without trailing ';').
+// Returns : true if the row was inserted successfully, false if an error occurred.
+bool handleInsert(const string& stmt) {
+    string cmd = trim(stmt);
+    if (!cmd.empty() && cmd.back() == ';') {
+        cmd.pop_back();
+        cmd = trim(cmd);
+    }
+
+    // 1. Locate the [...] value list
+    size_t openBracket = cmd.find('[');
+    size_t closeBracket = cmd.rfind(']');
+    if (openBracket == string::npos || closeBracket == string::npos || closeBracket <= openBracket) {
+        printLine("Error: Missing or invalid [...] value list in INSERT.");
+        return false;
+    }
+
+    if (!trim(cmd.substr(closeBracket + 1)).empty()) {
+        printLine("Error: Unexpected text after ']' in INSERT.");
+        return false;
+    }
+
+    // 2. Parse header: INSERT INTO <marksheet_name> LOC <row_number> SET
+    string header = trim(cmd.substr(0, openBracket));
+    istringstream iss(header);
+    string kwInsert, kwInto, sheetName, kwLoc, locToken, kwSet, extra;
+
+    if (!(iss >> kwInsert >> kwInto >> sheetName >> kwLoc >> locToken >> kwSet) || (iss >> extra)) {
+        printLine("Error: Invalid INSERT syntax. Expected: INSERT INTO <name> LOC <num> SET [...];");
+        return false;
+    }
+
+    if (kwInsert != "INSERT" || kwInto != "INTO" || kwLoc != "LOC" || kwSet != "SET") {
+        printLine("Error: Invalid keywords in INSERT statement.");
+        return false;
+    }
+
+    // 3. Find the target marksheet in the shared list
+    Marksheet* ms = nullptr;
+    for (auto& sheet : marksheets) {
+        if (sheet.name == sheetName) {
+            ms = &sheet;
+            break;
+        }
+    }
+    if (ms == nullptr) {
+        printLine("Error: Marksheet '" + sheetName + "' does not exist.");
+        return false;
+    }
+
+    if (ms->columns.empty()) {
+        printLine("Error: Marksheet '" + sheetName + "' has no valid columns defined.");
+        return false;
+    }
+
+    // 4. Validate LOC (1-based index; must be between 1 and current rows + 1)
+    if (!isValidInt(locToken)) {
+        printLine("Error: Invalid LOC value '" + locToken + "'. Must be a positive integer.");
+        return false;
+    }
+
+    int loc = stoi(locToken);
+    int maxAllowedLoc = static_cast<int>(ms->rows.size()) + 1;
+    if (loc < 1 || loc > maxAllowedLoc) {
+        printLine("Error: LOC " + to_string(loc) + " is out of range (valid: 1 to " + to_string(maxAllowedLoc) + ").");
+        return false;
+    }
+
+    // 5. Split values inside [...] without breaking commas inside quotes
+    string listContent = cmd.substr(openBracket + 1, closeBracket - openBracket - 1);
+    vector<string> rawTokens;
+    string errorMsg;
+    if (!splitRowValues(listContent, rawTokens, errorMsg)) {
+        printLine(errorMsg);
+        return false;
+    }
+
+    // 6. Verify value count matches number of columns
+    if (rawTokens.size() != ms->columns.size()) {
+        printLine("Error: Wrong number of values. Expected " + to_string(ms->columns.size()) +
+                  ", got " + to_string(rawTokens.size()) + ".");
+        return false;
+    }
+
+    // 7. Validate each value against its column type and strip quotes from strings
+    vector<string> cleanRow;
+    cleanRow.reserve(rawTokens.size());
+
+    for (size_t i = 0; i < rawTokens.size(); i++) {
+        string colType = toLowerStr(ms->columns[i].type);
+        const string& token = rawTokens[i];
+
+        if (colType == "str") {
+            if (!isValidQuotedString(token)) {
+                printLine("Error: Column '" + ms->columns[i].name + "' expects a quoted string (str), got: " + token);
+                return false;
+            }
+            cleanRow.push_back(token.substr(1, token.size() - 2));
+        } else if (colType == "int") {
+            if (!isValidInt(token)) {
+                printLine("Error: Column '" + ms->columns[i].name + "' expects an integer (int), got: " + token);
+                return false;
+            }
+            cleanRow.push_back(token);
+        } else {
+            printLine("Error: Unsupported column type '" + ms->columns[i].type + "'.");
+            return false;
+        }
+    }
+
+    // 8. Insert row into the marksheet at position (loc - 1)
+    if (loc == maxAllowedLoc) {
+        ms->rows.push_back(cleanRow);
+    } else {
+        ms->rows.insert(ms->rows.begin() + (loc - 1), cleanRow);
+    }
+
+    return true;
+}
+
+// ==================== END PERSON 3 ====================
 //Function: Run kesuluruhan program. Baca input file, bahaginya kepada statement, memastikan identiti setiap satu dan pilih command yang tepat, seterusnya menutup file
 //Result: input file dibaca dan proses seterusnya dapat dibuat
 int main() {
@@ -271,8 +519,8 @@ int main() {
         else if (stmt.rfind("MARKSHEETS", 0) == 0) {
             handleMarksheets();
         }
-        else if (stmt.rfind("INSERT", 0) == 0) {
-            cout << "(INSERT)" << endl;
+       else if (stmt.rfind("INSERT", 0) == 0) {
+            handleInsert(stmt);
         }
         else if (stmt.rfind("PRINT", 0) == 0) {
             cout << "(PRINT)" << endl;
@@ -286,5 +534,3 @@ int main() {
 
     return 0;
 }
-
-
