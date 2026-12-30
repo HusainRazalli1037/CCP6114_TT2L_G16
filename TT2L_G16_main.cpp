@@ -11,17 +11,6 @@ using namespace std;
 ofstream outFile;
 string inputFileName = "fileInput.ms";
 
-// ==================== SHARED DATA STRUCTURE ====================
-// Shared Marksheet class agreed by the team (keep one copy when merging)
-class Marksheet {
-public:
-    string name;
-    vector<string> colNames;
-    vector<string> colTypes;
-    vector<vector<string>> rows;
-};
-
-Marksheet currentMarksheet;
 
 //Function: print satu line dekat screen dan dekat output file
 //Result: text diprint dekat screen dan output file
@@ -96,6 +85,173 @@ void handleCreateFile(const string& stmt) {
 //Result: path diprint di screen dan di output file
 void handleMarkbooks() {
     printLine("C:\\\\markbooks\\\\" + inputFileName);
+}
+
+
+        } else {
+            current += ch;
+        }
+    }
+
+// ==================== PERSON 2: MARKSHEET ====================
+
+// Struktur satu lajur dalam marksheet
+struct Column {
+    string name;
+    string type; // "str" atau "int"
+};
+
+// Struktur satu marksheet (nama + senarai lajur + baris data untuk kegunaan modul lain)
+struct Marksheet {
+    string name;
+    vector<Column> columns;
+    vector<vector<string>> rows;
+};
+
+// Senarai marksheet yang dikongsi dalam program
+vector<Marksheet> marksheets;
+
+// Helper: buang tanda "..." di awal & akhir jika ada
+string stripQuotes(const string& text) {
+    string s = trim(text);
+    if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
+        return s.substr(1, s.size() - 2);
+    }
+    return s;
+}
+
+// Helper: semak sama ada nama marksheet sudah wujud
+bool marksheetExists(const string& name) {
+    for (const auto& ms : marksheets) {
+        if (ms.name == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Function: Parse dan cipta marksheet baharu
+// Format: CREATE MARKSHEET <name>({"col":"str","col2":"int",});
+void handleCreateMarksheet(const string& stmt) {
+    // Buang awalan "CREATE MARKSHEET"
+    string rest = trim(stmt.substr(16));
+
+    size_t openParen = rest.find('(');
+    size_t closeParen = rest.rfind(')');
+    if (openParen == string::npos || closeParen == string::npos || closeParen <= openParen) {
+        printLine("Error: broken syntax in CREATE MARKSHEET (missing parentheses)");
+        return;
+    }
+
+    string name = trim(rest.substr(0, openParen));
+    if (name.empty()) {
+        printLine("Error: missing marksheet name");
+        return;
+    }
+    if (marksheetExists(name)) {
+        printLine("Error: marksheet '" + name + "' already exists");
+        return;
+    }
+
+    string insideParen = trim(rest.substr(openParen + 1, closeParen - openParen - 1));
+    if (insideParen.size() < 2 || insideParen.front() != '{' || insideParen.back() != '}') {
+        printLine("Error: broken syntax in CREATE MARKSHEET (expected {...})");
+        return;
+    }
+
+    string body = trim(insideParen.substr(1, insideParen.size() - 2));
+    if (body.empty()) {
+        printLine("Error: marksheet must have at least one column");
+        return;
+    }
+
+    // Pecahkan pasangan "col":"type" mengikut koma (ambil kira quotes)
+    vector<string> tokens;
+    string current = "";
+    bool inQuotes = false;
+    for (char ch : body) {
+        if (ch == '"') inQuotes = !inQuotes;
+        if (ch == ',' && !inQuotes) {
+            tokens.push_back(trim(current));
+            current.clear();
+        } else {
+            current += ch;
+        }
+    }
+    if (inQuotes) {
+        printLine("Error: unclosed quote in CREATE MARKSHEET");
+        return;
+    }
+    // Terima trailing comma (contoh: ...,"student_assignment":"int",})
+    string lastToken = trim(current);
+    if (!lastToken.empty()) {
+        tokens.push_back(lastToken);
+    }
+
+    vector<Column> cols;
+    for (const string& tok : tokens) {
+        if (tok.empty()) continue;
+
+        // Cari ':' di luar quotes
+        bool tokQuotes = false;
+        size_t colonPos = string::npos;
+        for (size_t i = 0; i < tok.size(); ++i) {
+            if (tok[i] == '"') tokQuotes = !tokQuotes;
+            if (tok[i] == ':' && !tokQuotes) {
+                colonPos = i;
+                break;
+            }
+        }
+
+        if (colonPos == string::npos) {
+            printLine("Error: broken syntax in column definition: " + tok);
+            return;
+        }
+
+        string rawName = trim(tok.substr(0, colonPos));
+        string rawType = trim(tok.substr(colonPos + 1));
+
+        if (rawName.size() < 2 || rawName.front() != '"' || rawName.back() != '"') {
+            printLine("Error: column name must be quoted: " + rawName);
+            return;
+        }
+
+        string colName = stripQuotes(rawName);
+        string colType = stripQuotes(rawType); // sokong "str"/"int" atau str/int
+
+        if (colName.empty()) {
+            printLine("Error: empty column name");
+            return;
+        }
+        if (colType != "str" && colType != "int") {
+            printLine("Error: invalid column type '" + colType + "' for '" + colName + "' (must be str or int)");
+            return;
+        }
+
+        cols.push_back({colName, colType});
+
+        if (cols.size() > 10) {
+            printLine("Error: maximum of 10 columns exceeded");
+            return;
+        }
+    }
+
+    if (cols.empty()) {
+        printLine("Error: no valid columns found in CREATE MARKSHEET");
+        return;
+    }
+
+    Marksheet ms;
+    ms.name = name;
+    ms.columns = cols;
+    marksheets.push_back(ms);
+}
+
+// Function: Papar semua nama marksheet
+void handleMarksheets() {
+    for (const auto& ms : marksheets) {
+        printLine(ms.name);
+    }
 }
 
 // ==================== PERSON 3: INSERT ====================
@@ -212,13 +368,12 @@ bool splitRowValues(const string& listContent, vector<string>& tokens, string& e
 }
 
 // Function: handleInsert
-// Purpose : Parses an INSERT statement, validates the marksheet name, LOC position,
-//           column count, and data types (str/int), removes quotes from strings,
+// Purpose : Parses an INSERT statement, finds the marksheet by name, validates the LOC
+//           position, column count and data types (str/int), removes quotes from strings,
 //           and adds the validated row into the marksheet.
 // Needs   : stmt - the full INSERT statement (without trailing ';').
-//           ms   - reference to the active Marksheet object.
 // Returns : true if the row was inserted successfully, false if an error occurred.
-bool handleInsert(const string& stmt, Marksheet& ms) {
+bool handleInsert(const string& stmt) {
     string cmd = trim(stmt);
     if (!cmd.empty() && cmd.back() == ';') {
         cmd.pop_back();
@@ -253,13 +408,20 @@ bool handleInsert(const string& stmt, Marksheet& ms) {
         return false;
     }
 
-    // 3. Check that the target marksheet exists and has columns
-    if (ms.name.empty() || ms.name != sheetName) {
+    // 3. Find the target marksheet in the shared list
+    Marksheet* ms = nullptr;
+    for (auto& sheet : marksheets) {
+        if (sheet.name == sheetName) {
+            ms = &sheet;
+            break;
+        }
+    }
+    if (ms == nullptr) {
         printLine("Error: Marksheet '" + sheetName + "' does not exist.");
         return false;
     }
 
-    if (ms.colNames.empty() || ms.colNames.size() != ms.colTypes.size()) {
+    if (ms->columns.empty()) {
         printLine("Error: Marksheet '" + sheetName + "' has no valid columns defined.");
         return false;
     }
@@ -271,7 +433,7 @@ bool handleInsert(const string& stmt, Marksheet& ms) {
     }
 
     int loc = stoi(locToken);
-    int maxAllowedLoc = static_cast<int>(ms.rows.size()) + 1;
+    int maxAllowedLoc = static_cast<int>(ms->rows.size()) + 1;
     if (loc < 1 || loc > maxAllowedLoc) {
         printLine("Error: LOC " + to_string(loc) + " is out of range (valid: 1 to " + to_string(maxAllowedLoc) + ").");
         return false;
@@ -287,8 +449,8 @@ bool handleInsert(const string& stmt, Marksheet& ms) {
     }
 
     // 6. Verify value count matches number of columns
-    if (rawTokens.size() != ms.colNames.size()) {
-        printLine("Error: Wrong number of values. Expected " + to_string(ms.colNames.size()) +
+    if (rawTokens.size() != ms->columns.size()) {
+        printLine("Error: Wrong number of values. Expected " + to_string(ms->columns.size()) +
                   ", got " + to_string(rawTokens.size()) + ".");
         return false;
     }
@@ -298,39 +460,38 @@ bool handleInsert(const string& stmt, Marksheet& ms) {
     cleanRow.reserve(rawTokens.size());
 
     for (size_t i = 0; i < rawTokens.size(); i++) {
-        string colType = toLowerStr(ms.colTypes[i]);
+        string colType = toLowerStr(ms->columns[i].type);
         const string& token = rawTokens[i];
 
         if (colType == "str") {
             if (!isValidQuotedString(token)) {
-                printLine("Error: Column '" + ms.colNames[i] + "' expects a quoted string (str), got: " + token);
+                printLine("Error: Column '" + ms->columns[i].name + "' expects a quoted string (str), got: " + token);
                 return false;
             }
             cleanRow.push_back(token.substr(1, token.size() - 2));
         } else if (colType == "int") {
             if (!isValidInt(token)) {
-                printLine("Error: Column '" + ms.colNames[i] + "' expects an integer (int), got: " + token);
+                printLine("Error: Column '" + ms->columns[i].name + "' expects an integer (int), got: " + token);
                 return false;
             }
             cleanRow.push_back(token);
         } else {
-            printLine("Error: Unsupported column type '" + ms.colTypes[i] + "'.");
+            printLine("Error: Unsupported column type '" + ms->columns[i].type + "'.");
             return false;
         }
     }
 
     // 8. Insert row into the marksheet at position (loc - 1)
     if (loc == maxAllowedLoc) {
-        ms.rows.push_back(cleanRow);
+        ms->rows.push_back(cleanRow);
     } else {
-        ms.rows.insert(ms.rows.begin() + (loc - 1), cleanRow);
+        ms->rows.insert(ms->rows.begin() + (loc - 1), cleanRow);
     }
 
     return true;
 }
 
 // ==================== END PERSON 3 ====================
-
 //Function: Run kesuluruhan program. Baca input file, bahaginya kepada statement, memastikan identiti setiap satu dan pilih command yang tepat, seterusnya menutup file
 //Result: input file dibaca dan proses seterusnya dapat dibuat
 int main() {
@@ -353,13 +514,13 @@ int main() {
             handleMarkbooks();
         }
         else if (stmt.rfind("CREATE MARKSHEET", 0) == 0) {
-            cout << "(CREATE MARKSHEET)" << endl;
+            handleCreateMarksheet(stmt);
         }
         else if (stmt.rfind("MARKSHEETS", 0) == 0) {
-            cout << "(MARKSHEETS)" << endl;
+            handleMarksheets();
         }
-        else if (stmt.rfind("INSERT", 0) == 0) {
-            handleInsert(stmt, currentMarksheet);
+       else if (stmt.rfind("INSERT", 0) == 0) {
+            handleInsert(stmt);
         }
         else if (stmt.rfind("PRINT", 0) == 0) {
             cout << "(PRINT)" << endl;
